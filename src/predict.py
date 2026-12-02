@@ -37,16 +37,24 @@ def predict_match(
 
     Home advantage:
       - Group stage: hosts (USA / Canada / Mexico) play their group games at
-        home and get home_advantage=1. Everyone else is neutral.
+        home and get home_advantage=1. Everyone else is neutral. The fixture
+        list sometimes names the host second (e.g. Switzerland vs Canada);
+        that match is scored from the host's side and the result swapped
+        back, so the host keeps its edge either way.
       - Knockout stage: 0 for everyone. FIFA treats knockout venues as
         neutral even when they physically sit in a host country.
     """
-    if stage == "GROUP_STAGE" and home in HOST_NATIONS_2026:
-        home_advantage = 1
+    is_group = stage == "GROUP_STAGE"
+    host_listed_away = (
+        is_group and away in HOST_NATIONS_2026 and home not in HOST_NATIONS_2026
+    )
+    if host_listed_away:
+        model_home, model_away, home_advantage = away, home, 1
     else:
-        home_advantage = 0
+        model_home, model_away = home, away
+        home_advantage = 1 if (is_group and home in HOST_NATIONS_2026) else 0
     x = features_for_fixture(
-        home, away, ratings, histories,
+        model_home, model_away, ratings, histories,
         importance=importance, home_advantage=home_advantage,
     )
     x_arr = x[FEATURE_COLUMNS].values
@@ -55,11 +63,16 @@ def predict_match(
     p_h = float(multi_p[MULTI_CLASSES.index("H")])
     p_d = float(multi_p[MULTI_CLASSES.index("D")])
     p_a = float(multi_p[MULTI_CLASSES.index("A")])
+    if host_listed_away:
+        # Probabilities were computed with the host as "home"; report them
+        # in the fixture's own home/away order.
+        p_h, p_a = p_a, p_h
 
     decisive = p_h + p_a
     p_home_advance = p_h / decisive if decisive > 0 else 0.5
 
-    pred_label = MULTI_CLASSES[int(np.argmax(multi_p))]
+    by_class = {"A": p_a, "D": p_d, "H": p_h}
+    pred_label = max(MULTI_CLASSES, key=lambda c: by_class[c])
     return {
         "home_team": home,
         "away_team": away,

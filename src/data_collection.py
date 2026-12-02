@@ -28,6 +28,7 @@ TEAM_NAME_MAP: dict[str, str] = {
     "Czechia": "Czech Republic",
     "Türkiye": "Turkey",
     "Cabo Verde": "Cape Verde",
+    "Cape Verde Islands": "Cape Verde",
     "DR Congo": "DR Congo",
     "Congo DR": "DR Congo",
     "Bosnia-Herzegovina": "Bosnia and Herzegovina",
@@ -60,7 +61,7 @@ def load_results(path: Path = RESULTS_CSV) -> pd.DataFrame:
     df["home_score"] = df["home_score"].astype(int)
     df["away_score"] = df["away_score"].astype(int)
     df["neutral"] = df["neutral"].astype(bool)
-    df = df.sort_values("date").reset_index(drop=True)
+    df = df.sort_values("date", kind="stable").reset_index(drop=True)
     return df
 
 

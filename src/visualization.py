@@ -42,7 +42,7 @@ def plot_feature_importance(imp_df: pd.DataFrame, out_path: Path) -> Path:
             color="steelblue", ecolor="gray")
     ax.axvline(0, color="black", lw=0.5)
     ax.set_xlabel("Permutation importance (Δ log loss)")
-    ax.set_title("Feature importance — gradient boosting model")
+    ax.set_title("Feature importance — logistic regression (permutation)")
     fig.tight_layout()
     fig.savefig(_ensure_dir(out_path), dpi=140)
     plt.close(fig)

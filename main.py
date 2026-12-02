@@ -75,8 +75,18 @@ def cmd_train(args: argparse.Namespace) -> int:
     k = result.metrics["knockout_renormalized"]
     print(f"\n  3-class   | acc={m['accuracy']:.3f}  log_loss={m['log_loss']:.3f}"
           f"  n={m['n_test']}")
-    print(f"  knockout  | acc={k['accuracy']:.3f}  log_loss={k['log_loss']:.3f}"
-          f"  n={k['n_test']}  (renormalized 3-class on decisive matches)")
+    print(f"  decisive  | acc={k['accuracy']:.3f}  log_loss={k['log_loss']:.3f}"
+          f"  n={k['n_test']}  (non-draw matches, p(H)/(p(H)+p(A)); used for knockouts)")
+    b = result.metrics["baselines"]
+    print(f"  baselines | always-home acc={b['always_home_accuracy']:.3f}"
+          f"  class-prior log_loss={b['class_prior_log_loss']:.3f}"
+          f"  decisive: always-home={b['always_home_decisive_accuracy']:.3f}"
+          f"  higher-Elo={b['higher_elo_decisive_accuracy']:.3f}")
+    c = result.metrics["competitive_only"]
+    if c.get("n_test"):
+        print(f"  no friendlies | acc={c['accuracy']:.3f}  log_loss={c['log_loss']:.3f}"
+              f"  n={c['n_test']}  decisive acc={c['decisive_accuracy']:.3f}"
+              f"  (n={c['n_decisive']})")
     print(f"  confusion matrix (rows actual, cols predicted, classes={m['classes']}):")
     for cls, row in zip(m["classes"], m["confusion_matrix"]):
         print(f"    {cls}: {row}")

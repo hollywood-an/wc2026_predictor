@@ -1,10 +1,14 @@
 """Turn the date-sorted results into per-match feature rows.
 
-Each row captures only information that would have been available at kickoff:
-each team's last-N match form, pre-match Elo, *strength of recent schedule*
-(mean opponent Elo) and *major-tournament form* (form filtered to importance
->= 40). The walk is single-pass so we never leak a match's outcome into its
-own feature row.
+Each row captures only information that would have been available at kickoff.
+The model trains on the three columns in FEATURE_COLUMNS: pre-match Elo
+difference, match importance and a home-advantage flag.
+
+The walk also keeps a rolling last-N history per team (form, strength of
+schedule, major-tournament form, Elo residual). Those were tried as features
+and dropped (see the notes under FEATURE_COLUMNS); the history is still saved
+because `debug_team.py` prints it. The walk is single-pass so a match's
+outcome never leaks into its own feature row.
 """
 from __future__ import annotations
 
@@ -67,13 +71,14 @@ def _result_char(gf: int, ga: int) -> str:
 
 
 def _team_summary(history) -> dict[str, float]:
-    """Per-team rolling summary used both for training rows and for new
-    predictions.
+    """Per-team rolling summary of the last-N matches.
+
+    Not a model input any more (see the notes under FEATURE_COLUMNS); only
+    `n_played` is used, to drop rows where a team has too little history.
 
     Returns NaN for the "major form" fields when the team has no major
-    matches in its recent window — HistGradientBoosting handles NaN natively
-    and the model learns "no major experience" as its own signal rather than
-    treating a missing measurement as zero.
+    matches in its recent window, so "no major experience" stays
+    distinguishable from a measured zero.
     """
     n = len(history)
     if n == 0:
@@ -132,8 +137,7 @@ def _team_summary(history) -> dict[str, float]:
 
 
 def _diff(a: float, b: float) -> float:
-    # NaN - x or x - NaN should stay NaN so HistGradientBoosting can use the
-    # missing-value branch.
+    # NaN - x or x - NaN should stay NaN (missing, not zero).
     if pd.isna(a) or pd.isna(b):
         return float("nan")
     return a - b
@@ -153,8 +157,20 @@ def build_features(
     Rows where either team has fewer than `min_history` prior matches are
     dropped — early rolling stats are too noisy to train on.
     """
-    df = results.sort_values("date").reset_index(drop=True).copy()
-    df = df.join(elo_history.reset_index(drop=True))
+    # Attach each match's pre-match Elo by index label *before* sorting.
+    # `elo_history` is indexed like `results`; joining by position after a
+    # re-sort is wrong because sort_values' default quicksort is not stable,
+    # so same-day matches get shuffled and pick up another match's Elo.
+    df = (
+        results.join(elo_history)
+        .sort_values("date", kind="stable")
+        .reset_index(drop=True)
+    )
+    if df[["home_elo_pre", "away_elo_pre"]].isna().any().any():
+        raise ValueError(
+            "elo_history does not line up with results; pass the frame "
+            "returned by compute_elo() for these same results."
+        )
 
     histories: dict[str, deque] = defaultdict(lambda: deque(maxlen=last_n))
     rows = []

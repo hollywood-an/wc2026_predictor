@@ -59,7 +59,9 @@ def compute_elo(results: pd.DataFrame) -> tuple[dict[str, float], pd.DataFrame]:
         "away_elo_pre": np.empty(len(results), dtype=float),
     }
 
-    sorted_results = results.sort_values("date").reset_index(drop=False)
+    # Stable sort: same-day matches keep their file order, so ratings are
+    # reproducible run to run.
+    sorted_results = results.sort_values("date", kind="stable").reset_index(drop=False)
 
     for i, row in enumerate(sorted_results.itertuples(index=False)):
         home = row.home_team

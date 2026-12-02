@@ -23,3 +23,6 @@ env/
 .idea/
 .vscode/
 *.swp
+
+# Local snapshot of artifacts from before the Elo alignment fix
+_pre_fix_backup_*/

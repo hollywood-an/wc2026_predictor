@@ -1,7 +1,8 @@
 """Train and evaluate the W/D/L model. Knockouts reuse it via renormalization.
 
-Multinomial logistic regression on a compact 6-feature set dominated by
-elo_diff. Why not gradient boosting:
+Multinomial logistic regression on the three features in FEATURE_COLUMNS
+(elo_diff, importance, home_advantage), dominated by elo_diff. Why not
+gradient boosting:
   - With correlated features (elo_diff and elo_residual_diff both encode team
     strength), the GBM greedily picks one and ignores the other — and on real
     data it picked the wrong one, leaving the +247 Elo gap from France vs
@@ -11,9 +12,19 @@ elo_diff. Why not gradient boosting:
     instead of scaling with the gap. Logistic regression scales the logit
     linearly with elo_diff and gives sharp, calibrated probabilities at the
     tails — exactly what was missing.
-With only 6 features and elo_diff carrying most of the weight, the old
+With only three features and elo_diff carrying most of the weight, the old
 "logistic-is-conservative" pathology (which was a 13-feature problem) doesn't
 return.
+
+Evaluation notes:
+  - The test set is every match from the split date on, friendlies included,
+    even though friendlies are filtered out of training. `competitive_only`
+    reports the same metrics on the test matches that look like the training
+    data (importance >= MIN_TRAIN_IMPORTANCE).
+  - `baselines` gives the two numbers the model has to beat: always predicting
+    a home win, and predicting the training class frequencies for every match.
+  - "knockout_renormalized" is measured on all decisive (non-draw) test
+    matches, not on knockout-round matches specifically.
 """
 from __future__ import annotations
 
@@ -51,10 +62,9 @@ class TrainResult(NamedTuple):
 
 
 def _make_pipeline() -> Pipeline:
-    # Impute NaN (major-form features when a team has no major matches in
-    # window) with 0 — "no relative advantage." Standardize features so
-    # logistic regression converges quickly and the coefficient on elo_diff
-    # is comparable to coefficients on the other features.
+    # The imputer is a safety net: none of the three current features can be
+    # missing. Standardize features so logistic regression converges quickly
+    # and the coefficient on elo_diff is comparable to the others.
     return Pipeline([
         ("impute", SimpleImputer(strategy="constant", fill_value=0.0)),
         ("scaler", StandardScaler()),
@@ -70,6 +80,23 @@ def temporal_split(
     train = features[features["date"] < cutoff].copy()
     test = features[features["date"] >= cutoff].copy()
     return train, test
+
+
+def _decisive_metrics(y_true: np.ndarray, proba: np.ndarray) -> tuple[float, float, int]:
+    """Accuracy and log loss of p(H) / (p(H) + p(A)) on the non-draw matches.
+
+    `proba` columns follow MULTI_CLASSES. Returns (accuracy, log_loss, n).
+    """
+    mask = y_true != "D"
+    if not mask.any():
+        return float("nan"), float("nan"), 0
+    p_home = proba[mask, MULTI_CLASSES.index("H")]
+    p_away = proba[mask, MULTI_CLASSES.index("A")]
+    renorm = p_home / (p_home + p_away)
+    y_bin = (y_true[mask] == "H").astype(int)
+    acc = float(accuracy_score(y_bin, (renorm >= 0.5).astype(int)))
+    ll = float(log_loss(y_bin, renorm, labels=[0, 1]))
+    return acc, ll, int(mask.sum())
 
 
 def train_models(features: pd.DataFrame) -> TrainResult:
@@ -104,20 +131,50 @@ def train_models(features: pd.DataFrame) -> TrainResult:
 
     # Knockout: drop draws on test set, ask "given a decisive outcome, who
     # wins?" using renormalized 3-class output. No second model.
-    h_idx = MULTI_CLASSES.index("H")
-    a_idx = MULTI_CLASSES.index("A")
     decisive_mask = y_test != "D"
+    knockout_acc, knockout_ll, n_knockout = _decisive_metrics(y_test, proba)
+
+    # Baselines on the same test set, so the model's numbers have a floor to
+    # be compared against.
+    prior = np.array([(y_train == c).mean() for c in MULTI_CLASSES])
+    prior_proba = np.tile(prior, (len(y_test), 1))
+    elo_diff_test = test["elo_diff"].values
     if decisive_mask.any():
-        p_home = proba[decisive_mask, h_idx]
-        p_away = proba[decisive_mask, a_idx]
-        renorm = p_home / (p_home + p_away)
-        y_bin = (y_test[decisive_mask] == "H").astype(int)
-        knockout_acc = float(accuracy_score(y_bin, (renorm >= 0.5).astype(int)))
-        knockout_ll = float(log_loss(y_bin, renorm))
-        n_knockout = int(decisive_mask.sum())
+        home_won = y_test[decisive_mask] == "H"
+        always_home_decisive = float(home_won.mean())
+        higher_elo_decisive = float(
+            ((elo_diff_test[decisive_mask] > 0) == home_won).mean()
+        )
     else:
-        knockout_acc = knockout_ll = float("nan")
-        n_knockout = 0
+        always_home_decisive = higher_elo_decisive = float("nan")
+    baselines = {
+        "always_home_accuracy": float((y_test == "H").mean()),
+        "class_prior_log_loss": float(
+            log_loss(y_test, prior_proba, labels=MULTI_CLASSES)
+        ),
+        "always_home_decisive_accuracy": always_home_decisive,
+        "higher_elo_decisive_accuracy": higher_elo_decisive,
+    }
+
+    # Same metrics on the test matches that resemble the training data
+    # (friendlies are filtered out of training but not out of the test set).
+    comp_mask = test["importance"].values >= MIN_TRAIN_IMPORTANCE
+    if comp_mask.any():
+        comp_dec_acc, comp_dec_ll, comp_dec_n = _decisive_metrics(
+            y_test[comp_mask], proba[comp_mask]
+        )
+        competitive = {
+            "accuracy": float(accuracy_score(y_test[comp_mask], pred[comp_mask])),
+            "log_loss": float(
+                log_loss(y_test[comp_mask], proba[comp_mask], labels=MULTI_CLASSES)
+            ),
+            "n_test": int(comp_mask.sum()),
+            "decisive_accuracy": comp_dec_acc,
+            "decisive_log_loss": comp_dec_ll,
+            "n_decisive": comp_dec_n,
+        }
+    else:
+        competitive = {"n_test": 0}
 
     # Permutation importance — model-agnostic; doesn't depend on linear coefs.
     r = permutation_importance(
@@ -152,6 +209,8 @@ def train_models(features: pd.DataFrame) -> TrainResult:
             "n_test": n_knockout,
             "note": "Derived from 3-class probs as p(H) / (p(H) + p(A)) on decisive matches.",
         },
+        "baselines": baselines,
+        "competitive_only": competitive,
         "feature_columns": FEATURE_COLUMNS,
         "model": "LogisticRegression",
     }

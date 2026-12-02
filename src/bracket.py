@@ -37,7 +37,7 @@ R32_FIXTURES = [
 
 # (match_id, source_match_a, source_match_b) — winner of A plays winner of B.
 R16_PAIRS = [
-    (89, 73, 75), (90, 74, 77), (91, 76, 78), (92, 79, 80),
+    (89, 74, 77), (90, 73, 75), (91, 76, 78), (92, 79, 80),
     (93, 83, 84), (94, 81, 82), (95, 86, 88), (96, 85, 87),
 ]
 QF_PAIRS = [(97, 89, 90), (98, 93, 94), (99, 91, 92), (100, 95, 96)]
@@ -137,8 +137,11 @@ def _sample_standings(by_group, rng) -> pd.DataFrame:
             [(t, s["pts"], s["gd"], s["gf"], rng.random()) for t, s in stats.items()],
             key=lambda x: (-x[1], -x[2], -x[3], x[4]),
         )
-        for rank, (t, pts, gd, gf, _) in enumerate(items, start=1):
-            rows.append({"group": grp, "team": t, "pts": pts, "gd": gd, "rank": rank})
+        for rank, (t, pts, gd, gf, tb) in enumerate(items, start=1):
+            rows.append({
+                "group": grp, "team": t, "pts": pts, "gd": gd,
+                "gf": gf, "tb": tb, "rank": rank,
+            })
     return pd.DataFrame(rows)
 
 
@@ -152,11 +155,14 @@ def _pick_qualifiers(standings: pd.DataFrame) -> dict[str, str]:
         if len(teams) >= 2:
             slots[f"2{grp}"] = teams[1]
 
-    thirds = (
-        standings[standings["rank"] == 3]
-        .sort_values(["pts", "gd"], ascending=[False, False])
-        .head(8)
-    )
+    # Rank the third-placed teams across groups. Sampled standings carry the
+    # same tie-breakers used inside a group (wins proxy `gf`, then a random
+    # draw `tb`). Without them, the many integer ties on points and goal
+    # difference were settled by row order, which always favoured the groups
+    # listed first.
+    thirds = standings[standings["rank"] == 3]
+    sort_cols = ["pts", "gd"] + [c for c in ("gf", "tb") if c in thirds.columns]
+    thirds = thirds.sort_values(sort_cols, ascending=False, kind="stable").head(8)
     assignment = _assign_thirds(thirds["group"].tolist())
     if assignment is None:
         return slots
@@ -250,8 +256,8 @@ def monte_carlo_bracket(
 ) -> pd.DataFrame:
     """Sample group standings + knockout outcomes n_iter times.
 
-    Returns one row per team that ever appears in a Round of 16+, with
-    estimated probability of reaching each round.
+    Returns one row per team that reaches the Round of 32 in at least one
+    simulation, with its estimated probability of reaching each round.
     """
     by_group = _build_group_state(predictions)
     if len(by_group) < 12:

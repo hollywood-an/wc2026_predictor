@@ -73,9 +73,15 @@ python main.py predict --refresh
   favourites collapsed toward the leaf average. Friendlies are left out of
   training because their results are noisier.
 
-  Group-stage matches use the raw 3-class probabilities. Knockouts reuse the
+  Group-stage matches use the 3-class probabilities. Knockouts reuse the
   same model — advancer probability is the renormalization
   `P(home) / (P(home) + P(away))`. No separate model.
+
+  Neutral-venue matches (every knockout, and every group match without a
+  host) are scored in both listing orders and averaged. In the training data
+  the first-listed team wins slightly more often even at neutral venues, so
+  the raw model gives it an edge of about 53/47 between equal teams. A World
+  Cup fixture's listing order is arbitrary, so that edge is averaged out.
 - **Evaluation**: temporal split — train on matches before 2022-01-01, test
   on everything after (includes the 2022 World Cup). Reports accuracy, log
   loss and a 3-class confusion matrix, next to two baselines (always predict a
@@ -138,14 +144,14 @@ predictions against them:
 | | Model | Reference |
 |---|---|---|
 | Group-stage outcome correct (72 matches) | 45 (62.5%) | 47.2% always home win |
-| Group-stage log loss | 0.902 | 1.099 uniform guess |
+| Group-stage log loss | 0.904 | 1.099 uniform guess |
 | Round-of-32 teams predicted | 25 of 32 | — |
 | Round-of-16 teams predicted | 11 of 16 | — |
 | Quarter-finalists predicted | 4 of 8 | — |
-| Semi-finalists predicted | 3 of 4 | — |
+| Semi-finalists predicted | 4 of 4 | — |
 | Finalists predicted | 2 of 2 | — |
 | Champion | Spain (correct) | — |
-| Monte Carlo P(Spain champion) | 31.1%, ranked 1st of 48 | — |
+| Monte Carlo P(Spain champion) | 31.6%, ranked 1st of 48 | — |
 
 **Read this with one caveat.** These are not the predictions as they stood
 before kickoff. The pre-tournament version of this code had a bug that
@@ -157,6 +163,14 @@ on 2026-12-02, and the model was retrained on the same results file (matches
 through 2026-03-31), so no tournament result is in the training data. It is
 still a fix made after the outcome was known, not a forecast registered in
 advance.
+
+A second change was made the same day, also after the results were known:
+neutral matches are now averaged over both listing orders (see the Model
+notes above). It flipped one near-even quarter-final (Brazil–England, from
+51/49 to 48/52), which is the only reason the semi-finalists row reads 4 of 4
+instead of 3 of 4. Group-stage log loss moved from 0.902 to 0.904 and the
+champion pick did not change. A coin-flip match landing the right way is not
+evidence of skill.
 
 20 of the 72 group matches were draws, and the model never predicts a draw,
 so 52 of 72 was the ceiling for it; it got 45 of those 52.

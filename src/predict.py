@@ -43,6 +43,12 @@ def predict_match(
         back, so the host keeps its edge either way.
       - Knockout stage: 0 for everyone. FIFA treats knockout venues as
         neutral even when they physically sit in a host country.
+
+    Neutral matches are scored in both listing orders and averaged. In the
+    training data the first-listed team wins a little more often even at
+    neutral venues, so the model gives it an edge (about 53/47 between equal
+    teams). For a World Cup fixture the listing order is arbitrary, and
+    without the averaging, swapping the two names changed the odds.
     """
     is_group = stage == "GROUP_STAGE"
     host_listed_away = (
@@ -53,16 +59,25 @@ def predict_match(
     else:
         model_home, model_away = home, away
         home_advantage = 1 if (is_group and home in HOST_NATIONS_2026) else 0
-    x = features_for_fixture(
-        model_home, model_away, ratings, histories,
-        importance=importance, home_advantage=home_advantage,
-    )
-    x_arr = x[FEATURE_COLUMNS].values
 
-    multi_p = _multi_proba(multi_model, x_arr)[0]
-    p_h = float(multi_p[MULTI_CLASSES.index("H")])
-    p_d = float(multi_p[MULTI_CLASSES.index("D")])
-    p_a = float(multi_p[MULTI_CLASSES.index("A")])
+    def class_probs(first: str, second: str) -> tuple[float, float, float]:
+        """(p_first_wins, p_draw, p_second_wins) with `first` as the home side."""
+        x = features_for_fixture(
+            first, second, ratings, histories,
+            importance=importance, home_advantage=home_advantage,
+        )
+        proba = _multi_proba(multi_model, x[FEATURE_COLUMNS].values)[0]
+        return (
+            float(proba[MULTI_CLASSES.index("H")]),
+            float(proba[MULTI_CLASSES.index("D")]),
+            float(proba[MULTI_CLASSES.index("A")]),
+        )
+
+    p_h, p_d, p_a = class_probs(model_home, model_away)
+    if home_advantage == 0:
+        # Neutral venue: average with the same match listed the other way.
+        rev_a, rev_d, rev_h = class_probs(model_away, model_home)
+        p_h, p_d, p_a = (p_h + rev_h) / 2, (p_d + rev_d) / 2, (p_a + rev_a) / 2
     if host_listed_away:
         # Probabilities were computed with the host as "home"; report them
         # in the fixture's own home/away order.

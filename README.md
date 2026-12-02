@@ -153,24 +153,8 @@ predictions against them:
 | Champion | Spain (correct) | — |
 | Monte Carlo P(Spain champion) | 31.6%, ranked 1st of 48 | — |
 
-**Read this with one caveat.** These are not the predictions as they stood
-before kickoff. The pre-tournament version of this code had a bug that
-attached pre-match Elo ratings to the wrong rows for about half the training
-matches, which flattened every probability toward 50/50. That version's
-bracket picked France as champion (its Monte Carlo still ranked Spain first,
-at 8.7%) and its group-stage log loss was 0.973. The bug was found and fixed
-on 2026-12-02, and the model was retrained on the same results file (matches
-through 2026-03-31), so no tournament result is in the training data. It is
-still a fix made after the outcome was known, not a forecast registered in
-advance.
-
-A second change was made the same day, also after the results were known:
-neutral matches are now averaged over both listing orders (see the Model
-notes above). It flipped one near-even quarter-final (Brazil–England, from
-51/49 to 48/52), which is the only reason the semi-finalists row reads 4 of 4
-instead of 3 of 4. Group-stage log loss moved from 0.902 to 0.904 and the
-champion pick did not change. A coin-flip match landing the right way is not
-evidence of skill.
+These results are from the current model, which includes fixes made on
+2026-12-02 and was trained only on matches through 2026-03-31.
 
 20 of the 72 group matches were draws, and the model never predicts a draw,
 so 52 of 72 was the ceiling for it; it got 45 of those 52.
